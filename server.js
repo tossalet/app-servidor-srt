@@ -331,9 +331,9 @@ app.post('/api/inputs/:channel/preview', access.requireChannel(), (req, res) => 
             if (err) return res.status(500).json({ error: err.message });
             io.emit('db_update', { event: 'preview_changed', channel: channelId, preview_enabled: newState });
 
-            // Encendido: el panel reproduce el HLS dentro de la miniatura (no hay proceso aquí).
-            // Apagado: fotograma fijo actualizado para la imagen congelada.
-            if (newState === 0) streamManager.startPreview(channelId, true);
+            // Encendido: el servidor renueva el JPEG cada 30 s. En los dos casos, uno nuevo ya.
+            streamManager.setPreviewEnabled(channelId, newState);
+            streamManager.startPreview(channelId, true);
             res.json({ preview_enabled: newState });
         });
     });

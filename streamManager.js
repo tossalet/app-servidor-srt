@@ -199,7 +199,7 @@ async function startInput(inputObj) {
 
     spawnInputProcess(st);
 
-    // Siempre un fotograma fijo: la miniatura en vivo es el HLS del panel, que sólo corre si alguien mira
+    // Fotograma fijo al arrancar; luego se renueva cada 30 s si hay alguien con el panel abierto
     startPreview(channel, true).catch(logError(`PREVIEW-${channel}`));
     startMeter(st).catch(logError(`METER-${channel}`));
     return true;
@@ -432,6 +432,24 @@ function stopPreview(channel) {
     const st = inputs.get(String(channel));
     if (st) killPreview(st);
 }
+
+function setPreviewEnabled(channel, enabled) {
+    const st = inputs.get(String(channel));
+    if (st) st.cfg.preview_enabled = enabled ? 1 : 0;
+}
+
+// Miniaturas: un fotograma nuevo cada 30 s de cada entrada con señal y el ojo encendido, sólo si
+// hay alguien con el panel abierto. Cada uno es un FFmpeg de keyframes que se cierra solo.
+const THUMB_REFRESH_MS = 30000;
+setInterval(() => {
+    if (!ioInstance || ioInstance.engine.clientsCount === 0) return;
+    let i = 0;
+    for (const st of inputs.values()) {
+        if (st.stopped || !st.signalSince || !st.cfg.preview_enabled || st.preview) continue;
+        // Escalonados para no lanzar todos a la vez
+        setTimeout(() => startPreview(st.channel, true).catch(logError(`PREVIEW-${st.channel}`)), 250 * i++);
+    }
+}, THUMB_REFRESH_MS).unref();
 
 /* =======================================
  *  AUDIO (vúmetros y escucha)
@@ -1037,6 +1055,7 @@ module.exports = {
     stopOutput,
     startPreview,
     stopPreview,
+    setPreviewEnabled,
     startListen,
     ensureHls,
     setDelay,

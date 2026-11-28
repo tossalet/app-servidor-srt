@@ -546,8 +546,6 @@ document.addEventListener('DOMContentLoaded', () => {
         if (data.event === 'preview_changed') {
             const inp = inputs.find(i => i.channel == data.channel);
             if (inp) inp.preview_enabled = data.preview_enabled;
-            syncThumbPlayers();
-
             const img = document.getElementById(`thumb-img-${data.channel}`);
             if (img) {
                 if (data.preview_enabled && inp.enabled) {
@@ -602,7 +600,6 @@ document.addEventListener('DOMContentLoaded', () => {
                     img.classList.remove('has-signal');
                 }
             }
-            syncThumbPlayers();
             if (currentDashboardFilter !== null) renderDashboardStreams();
             return;
         }
@@ -677,7 +674,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (!imgElem.classList.contains('has-signal')) {
                     imgElem.classList.add('has-signal');
                     imgElem.style.filter = isPreviewLive ? 'none' : 'grayscale(100%) opacity(40%) blur(1px)';
-                    // La miniatura JPEG es siempre un fotograma fijo; en vivo la tapa el vídeo HLS
+                    // Primer fotograma en cuanto llega la señal; luego el servidor lo renueva cada 30 s
                     fetch(`/api/inputs/${data.channel}/snapshot`, { method: 'POST' }).catch(e => console.error(e));
                 }
 
@@ -780,8 +777,6 @@ document.addEventListener('DOMContentLoaded', () => {
         const thumbs = document.querySelectorAll('.thumb-container img');
         thumbs.forEach(img => {
             const baseSrc = img.dataset.src;
-            // Recién congelada con el último fotograma del vídeo: el JPEG aún es el viejo
-            if (Number(img.dataset.frozenUntil) > Date.now()) return;
             if (baseSrc && img.classList.contains('preview-active')) {
                 const tempImg = new Image();
                 tempImg.onload = () => { img.src = tempImg.src; };
@@ -789,7 +784,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 tempImg.src = `${baseSrc}?t=${Date.now()}`;
             }
         });
-    }, 5000); // refresh every 5s corresponding to ffmpeg capture rate
+    }, 10000); // El servidor renueva el JPEG cada 30 s mientras haya alguien con el panel abierto
 });
 
 async function fetchData() {
@@ -994,7 +989,6 @@ function renderStreams() {
         if (container.children[index] !== card) container.insertBefore(card, container.children[index] || null);
     });
     container.querySelectorAll(':scope > .stream-card').forEach(c => { if (!keep.has(c.id)) c.remove(); });
-    syncThumbPlayers(); // Recoloca los vídeos en vivo en las tarjetas nuevas sin cortarlos
     paintRtmpViewers();
 }
 
@@ -1031,13 +1025,11 @@ async function changeOwner(channel, owner) {
 function toggleExpand(channel) {
     const card = document.getElementById(`input-card-${channel}`);
     card.classList.toggle('expand-mode'); // la flecha gira y el contenido se despliega por CSS
-    syncThumbPlayers(); // Plegada no se ve: su vídeo en vivo se para
 }
 
 // Botones de la cabecera de Señales: todas las tarjetas desplegadas o plegadas de golpe
 function setAllStreamCards(open) {
     document.querySelectorAll('#streamsContainer .stream-card[id^="input-card-"]').forEach(c => c.classList.toggle('expand-mode', open));
-    syncThumbPlayers();
 }
 
 // Modal Logic
@@ -2312,104 +2304,6 @@ function stopLiveStream() {
 function closeLive() {
     stopLiveStream();
     closeModal('liveModal');
-}
-
-/*
- * Miniaturas en vivo: con el ojo encendido y la tarjeta desplegada, el HLS se reproduce
- * sin sonido encima de la imagen fija. Los <video> viven fuera del HTML de las tarjetas:
- * renderStreams() las reconstruye y syncThumbPlayers() los vuelve a colocar sin cortarlos.
- */
-const thumbPlayers = {}; // canal -> { video, hls, retry }
-
-function wantsThumbLive(input) {
-    const card = document.getElementById(`input-card-${input.channel}`);
-    return !!(input.preview_enabled && input.enabled && card && card.classList.contains('expand-mode'));
-}
-
-function syncThumbPlayers() {
-    const wanted = new Set();
-    for (const input of inputs) {
-        const channel = String(input.channel);
-        const box = document.getElementById(`thumb-box-${channel}`);
-        if (!box || !wantsThumbLive(input)) continue;
-        wanted.add(channel);
-        const p = thumbPlayers[channel] || startThumbPlayer(channel);
-        if (p.video.parentNode !== box) box.appendChild(p.video);
-    }
-    for (const channel of Object.keys(thumbPlayers)) {
-        if (!wanted.has(channel)) stopThumbPlayer(channel);
-    }
-}
-
-function startThumbPlayer(channel) {
-    const video = document.createElement('video');
-    video.className = 'live-thumb';
-    video.muted = true;
-    video.playsInline = true;
-    video.autoplay = true;
-    video.title = 'Ver en grande';
-    video.onclick = () => openLive(channel);
-    video.onplaying = () => video.classList.add('playing');
-    const p = { video, hls: null, retry: null };
-    thumbPlayers[channel] = p;
-    loadThumbPlayer(p, channel);
-    return p;
-}
-
-function loadThumbPlayer(p, channel) {
-    const src = `/hls/${channel}/index.m3u8`;
-    if (window.Hls && Hls.isSupported()) {
-        p.hls = new Hls({ liveSyncDurationCount: 2, manifestLoadingMaxRetry: 6, manifestLoadingRetryDelay: 1000 });
-        p.hls.on(Hls.Events.MANIFEST_PARSED, () => p.video.play().catch(() => {}));
-        p.hls.on(Hls.Events.ERROR, (e, data) => {
-            if (!data.fatal) return;
-            // Sin señal o códec no soportado (H.265): queda la imagen fija y se reintenta
-            p.hls.destroy();
-            p.hls = null;
-            p.video.classList.remove('playing');
-            p.retry = setTimeout(() => {
-                p.retry = null;
-                if (thumbPlayers[channel] === p) loadThumbPlayer(p, channel);
-            }, 10000);
-        });
-        p.hls.loadSource(src);
-        p.hls.attachMedia(p.video);
-    } else if (p.video.canPlayType('application/vnd.apple.mpegurl')) {
-        p.video.src = src;
-    }
-}
-
-function stopThumbPlayer(channel) {
-    const p = thumbPlayers[channel];
-    if (!p) return;
-    delete thumbPlayers[channel];
-    clearTimeout(p.retry);
-    freezeThumbFrame(channel, p.video);
-    if (p.hls) p.hls.destroy();
-    p.video.pause();
-    p.video.removeAttribute('src');
-    p.video.load();
-    p.video.remove();
-}
-
-// Mientras el vídeo en vivo tapa la miniatura, el JPEG del servidor no se renueva: es el
-// fotograma de cuando llegó la señal. Al parar el vídeo se deja a la vista su último fotograma
-// y se pide al servidor uno nuevo, para que la imagen fija no retroceda a aquel momento.
-const FROZEN_MS = 20000; // El fotograma del servidor espera un keyframe: hasta 15 s con GOP largos
-function freezeThumbFrame(channel, video) {
-    const img = document.getElementById(`thumb-img-${channel}`);
-    if (!img || !video.classList.contains('playing')) return;
-    try {
-        if (video.readyState >= 2 && video.videoWidth) {
-            const c = document.createElement('canvas');
-            c.width = 480;
-            c.height = Math.round(480 * video.videoHeight / video.videoWidth);
-            c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
-            img.src = c.toDataURL('image/jpeg', 0.8);
-        }
-    } catch (e) { /* Sin fotograma decodificado: queda el JPEG */ }
-    img.dataset.frozenUntil = Date.now() + FROZEN_MS;
-    fetch(`/api/inputs/${channel}/snapshot`, { method: 'POST' }).catch(() => {});
 }
 
 async function togglePreview(channelId) {
