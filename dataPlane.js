@@ -176,12 +176,16 @@ parentPort.on('message', (m) => {
 // Telemetría real medida en el router (bitrate instantáneo, no la media acumulada de FFmpeg)
 setInterval(() => {
     const out = [];
+    let queuedPkts = 0;
     for (const ch of channels.values()) {
+        queuedPkts += ch.q.length - ch.head;
         if (!ch.sock) continue;
         const queuedMs = ch.head < ch.qt.length ? Math.max(0, Math.round(ch.qt[ch.qt.length - 1] - ch.qt[ch.head])) : 0;
         out.push([ch.id, ch.bytes, ch.pkts, queuedMs]);
         ch.bytes = 0;
         ch.pkts = 0;
     }
-    parentPort.postMessage({ evt: 'stats', t: Date.now(), channels: out });
+    // El heap de este hilo no aparece en el memoryUsage() del principal (sí en el RSS)
+    const mem = process.memoryUsage();
+    parentPort.postMessage({ evt: 'stats', t: Date.now(), channels: out, mem: { heapUsed: mem.heapUsed, queuedPkts } });
 }, 1000);

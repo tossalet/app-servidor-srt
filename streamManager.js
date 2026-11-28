@@ -324,7 +324,11 @@ function setDelay(channel, delayMs) {
 }
 
 // Telemetría de inputs: medida en el data plane (bitrate instantáneo real)
+let dataPlaneMem = null;
+function getDataPlaneMem() { return dataPlaneMem; }
+
 function onDataPlaneStats(m) {
+    if (m.mem) dataPlaneMem = m.mem;
     const t = m.t; // ms: la gráfica coloca cada punto en su instante real
     for (const [channel, bytes, , queuedMs] of m.channels) {
         const st = inputs.get(channel);
@@ -1056,6 +1060,7 @@ module.exports = {
     startPreview,
     stopPreview,
     setPreviewEnabled,
+    getDataPlaneMem,
     startListen,
     ensureHls,
     setDelay,

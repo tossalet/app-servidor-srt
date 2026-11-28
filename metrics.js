@@ -16,6 +16,7 @@ const auth = require('./auth');
 const streamManager = require('./streamManager');
 const sysMonitor = require('./sysMonitor');
 const srt = require('./srt');
+const rtmpServer = require('./rtmpServer');
 const { version } = require('./package.json');
 
 const METRICS_TOKEN = process.env.METRICS_TOKEN || '';
@@ -170,6 +171,19 @@ async function collect() {
     const mem = process.memoryUsage();
     const cpu = process.cpuUsage();
     r.gauge('process_resident_memory_bytes', 'Memoria residente del proceso Node', {}, mem.rss);
+    // Desglose para localizar fugas: heap JS del hilo principal, Buffers fuera del heap, data plane y RTMP
+    r.gauge('tsst_node_heap_used_bytes', 'Heap JS en uso del hilo principal', {}, mem.heapUsed);
+    r.gauge('tsst_node_external_bytes', 'Memoria fuera del heap (Buffers) de todo el proceso', {}, mem.external);
+    r.gauge('tsst_node_array_buffers_bytes', 'ArrayBuffers y Buffers de todo el proceso', {}, mem.arrayBuffers);
+    const dp = streamManager.getDataPlaneMem();
+    if (dp) {
+        r.gauge('tsst_dataplane_heap_used_bytes', 'Heap JS en uso del hilo del data plane', {}, dp.heapUsed);
+        r.gauge('tsst_dataplane_queued_packets', 'Paquetes en cola de retardo en el data plane', {}, dp.queuedPkts);
+    }
+    const rs = rtmpServer.stats();
+    r.gauge('tsst_rtmp_sessions', 'Sesiones RTMP abiertas (publicadores y lectores)', {}, rs.sessions);
+    r.gauge('tsst_rtmp_broadcasts', 'Rutas RTMP conocidas', {}, rs.broadcasts);
+    r.gauge('tsst_rtmp_send_queue_bytes', 'Bytes pendientes de enviar en los sockets RTMP', {}, rs.sendQueueBytes);
     r.counter('process_cpu_seconds_total', 'CPU usada por el proceso Node (sin FFmpeg)', {}, (cpu.user + cpu.system) / 1e6);
     r.gauge('tsst_eventloop_lag_p99_seconds', 'Retardo p99 del event loop desde el último scrape', {}, loopDelay.percentile(99) / 1e9);
     loopDelay.reset();

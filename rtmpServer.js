@@ -62,8 +62,39 @@ function viewers(streamPath) {
     return [...b.subscribers.values()].map(s => ({ ip: cleanIp(s.ip), since: s.createTime, bytes: s.outBytes || 0 }));
 }
 
+// node-media-server escribe en cada socket sin mirar si el otro lado lee: un reproductor
+// colgado (PC dormido, red caída sin cerrar el TCP) hace que Node acumule en RAM todo lo que
+// no se le puede enviar. Se corta la sesión si su cola pasa del tope en dos revisiones seguidas
+// (un lector nuevo recibe el GOP de golpe y puede superarlo un instante).
+const SEND_QUEUE_LIMIT = 64 * 1024 * 1024;
+const over = new Map(); // id de sesión -> revisiones seguidas por encima del tope
+setInterval(() => {
+    for (const [id, session] of Context.sessions) {
+        const queued = (session.socket && session.socket.writableLength) || 0;
+        if (queued <= SEND_QUEUE_LIMIT) { over.delete(id); continue; }
+        const n = (over.get(id) || 0) + 1;
+        over.set(id, n);
+        if (n >= 2) {
+            console.warn(`[RTMP] Cerrada la sesión ${session.streamPath || id} de ${cleanIp(session.ip)}: no lee (${Math.round(queued / 1048576)} MB sin enviar)`);
+            over.delete(id);
+            try { session.socket.destroy(); } catch (e) {}
+        }
+    }
+    for (const id of over.keys()) if (!Context.sessions.has(id)) over.delete(id);
+}, 5000).unref();
+
+// Para /metrics: cuántas sesiones RTMP hay y cuántos bytes esperan en sus sockets
+function stats() {
+    let sendQueueBytes = 0;
+    for (const session of Context.sessions.values()) {
+        sendQueueBytes += (session.socket && session.socket.writableLength) || 0;
+    }
+    return { sessions: Context.sessions.size, broadcasts: Context.broadcasts.size, sendQueueBytes };
+}
+
 module.exports = {
     startRtmpServer,
     restartRtmpServer,
-    viewers
+    viewers,
+    stats
 };
