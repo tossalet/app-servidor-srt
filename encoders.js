@@ -406,18 +406,34 @@ function stripPanelCookie(cookie) {
     return cookie.split(';').map(c => c.trim()).filter(c => c && !c.startsWith(`${auth.COOKIE}=`)).join('; ');
 }
 
+// Las cabeceras salen hacia el equipo con el nombre tal como lo escribió el navegador (req.rawHeaders),
+// no en minúsculas como las deja Node en req.headers: hay firmwares (p. ej. «Server: box») que sólo
+// reconocen «Authorization» con mayúscula y con «authorization» vuelven a pedir usuario y contraseña.
 function forwardHeaders(req, enc) {
-    const headers = { ...req.headers };
-    const origin = `${enc.https ? 'https' : 'http'}://${enc.host}${(enc.https ? enc.web_port !== 443 : enc.web_port !== 80) ? `:${enc.web_port}` : ''}`;
-    headers.host = origin.replace(/^https?:\/\//, '');
-    const cookie = stripPanelCookie(req.headers.cookie);
-    if (cookie) headers.cookie = cookie; else delete headers.cookie;
-    // Algunas webs comprueban Origin/Referer: se presentan como si se abrieran en local
-    if (headers.origin) headers.origin = origin;
-    if (headers.referer) {
-        try { const u = new URL(headers.referer); headers.referer = origin + u.pathname + u.search; } catch { delete headers.referer; }
+    const headers = {};
+    const names = new Map(); // nombre en minúsculas -> nombre tal como llegó
+    const raw = req.rawHeaders || [];
+    for (let i = 0; i + 1 < raw.length; i += 2) {
+        const lower = raw[i].toLowerCase();
+        if (!names.has(lower)) { names.set(lower, raw[i]); headers[raw[i]] = raw[i + 1]; }
+        else { const n = names.get(lower); headers[n] = [].concat(headers[n], raw[i + 1]); }
     }
-    headers['x-forwarded-for'] = req.socket.remoteAddress || '';
+    const set = (lower, canonical, value) => {
+        if (!names.has(lower)) names.set(lower, canonical);
+        const name = names.get(lower);
+        if (value) headers[name] = value; else delete headers[name];
+    };
+    const origin = `${enc.https ? 'https' : 'http'}://${enc.host}${(enc.https ? enc.web_port !== 443 : enc.web_port !== 80) ? `:${enc.web_port}` : ''}`;
+    set('host', 'Host', origin.replace(/^https?:\/\//, ''));
+    set('cookie', 'Cookie', stripPanelCookie(req.headers.cookie));
+    // Algunas webs comprueban Origin/Referer: se presentan como si se abrieran en local
+    if (req.headers.origin) set('origin', 'Origin', origin);
+    if (req.headers.referer) {
+        let referer = '';
+        try { const u = new URL(req.headers.referer); referer = origin + u.pathname + u.search; } catch { /* se quita */ }
+        set('referer', 'Referer', referer);
+    }
+    set('x-forwarded-for', 'X-Forwarded-For', req.socket.remoteAddress || '');
     return { headers, origin };
 }
 
@@ -1101,4 +1117,4 @@ function shutdown() {
     for (const id of [...proxies.keys()]) stopProxy(id);
 }
 
-module.exports = { init, registerRoutes, addMetrics, shutdown, statusList, notify, _test: { parseCidr, inCidr, validateEncoder, stripPanelCookie, siteBlockRe, decoderOutputsOf } };
+module.exports = { init, registerRoutes, addMetrics, shutdown, statusList, notify, _test: { parseCidr, inCidr, validateEncoder, stripPanelCookie, forwardHeaders, siteBlockRe, decoderOutputsOf } };
