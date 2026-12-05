@@ -33,6 +33,7 @@ services:
       - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
       - TLS_CERT_FILE=${TLS_CERT_FILE:-}
       - TLS_KEY_FILE=${TLS_KEY_FILE:-}
+      - VIDEO_PUBLIC_HOST=${VIDEO_PUBLIC_HOST:-} # IP pública en las rutas de entradas y salidas del panel
 
   prometheus:
     image: prom/prometheus:v3.1.0

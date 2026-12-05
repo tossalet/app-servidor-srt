@@ -124,16 +124,24 @@ app.get('/api/history', auth.requireAdmin, history.handler);
 // Encoders remotos: lista, estado, proxy a su web y accesos WireGuard (ver encoders.js)
 encoders.registerRoutes(app);
 
+// IP que el panel pone en las rutas de entradas y salidas (el dominio del panel no se usa para vídeo).
+// Si no se definió en el instalador, la IP pública de WireGuard si es una IP (no un nombre DNS)
+const VIDEO_PUBLIC_HOST = (() => {
+    const v = String(process.env.VIDEO_PUBLIC_HOST || '').trim();
+    if (/^[A-Za-z0-9.-]+$/.test(v)) return v;
+    const wg = String(process.env.WG_ENDPOINT || '').trim().replace(/:\d+$/, '');
+    return require('net').isIPv4(wg) ? wg : null;
+})();
+
 app.get('/api/server-ip', (req, res) => {
+    let ip = '127.0.0.1';
     const interfaces = os.networkInterfaces();
-    for (const name of Object.keys(interfaces)) {
+    outer: for (const name of Object.keys(interfaces)) {
         for (const iface of interfaces[name]) {
-            if (iface.family === 'IPv4' && !iface.internal) {
-                return res.json({ ip: iface.address });
-            }
+            if (iface.family === 'IPv4' && !iface.internal) { ip = iface.address; break outer; }
         }
     }
-    res.json({ ip: '127.0.0.1' });
+    res.json({ ip, videoHost: VIDEO_PUBLIC_HOST });
 });
 
 /* =======================================

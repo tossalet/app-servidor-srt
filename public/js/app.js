@@ -161,6 +161,8 @@ let telemetryChart = null;
 let selectedAnalyticsChannels = new Set();
 let frontendTelemetryCache = {};
 let serverIp = window.location.hostname;
+// IP que va en las rutas de entradas y salidas: la pública del instalador (VIDEO_PUBLIC_HOST) o la del panel
+let videoHost = window.location.hostname;
 const chartColors = ['#60A5FA', '#34d399', '#f87171', '#fbbf24', '#c084fc', '#f472b6', '#38bdf8', '#a3e635'];
 
 // Boot configuration
@@ -793,6 +795,7 @@ async function fetchData() {
         if (resIp && resIp.ok) {
             const dataIp = await resIp.json();
             serverIp = dataIp.ip;
+            videoHost = dataIp.videoHost || window.location.hostname;
         }
 
         const [resIn, resOut] = await Promise.all([
@@ -814,8 +817,6 @@ function renderStreams() {
     document.querySelectorAll('.stream-card.expand-mode').forEach(c => expandedIds.add(c.id));
 
     const container = document.getElementById('streamsContainer');
-    const serverIp = window.location.hostname;
-
     // Estado vacío: explica qué hacer en lugar de una pantalla en blanco
     if (!inputs.length) {
         container.innerHTML = `
@@ -968,7 +969,7 @@ function renderStreams() {
         `;
         const cardId = `input-card-${input.channel}`;
         keep.add(cardId);
-        const key = JSON.stringify([input, inputOutputs, serverIp, isAdmin() ? usersCache.map(u => u.username) : null]);
+        const key = JSON.stringify([input, inputOutputs, videoHost, isAdmin() ? usersCache.map(u => u.username) : null]);
         let card = document.getElementById(cardId);
         if (!card || card.dataset.key !== key) {
             const tpl = document.createElement('template');
@@ -1347,10 +1348,12 @@ const srtParam = (url, key) => (srtUrlParams(url).find(([k]) => k === key) || []
 // Oculta la passphrase al mostrar URLs en pantalla
 const maskUrl = (url) => (url || '').replace(/(passphrase=)[^&]+/g, '$1••••••');
 
-// URL tal como se enseña: sin passphrase, con la IP del servidor en lugar de 127.0.0.1/0.0.0.0 y sin
-// el puerto RTMP por defecto (1935); si en Ajustes se cambia a otro, la URL ya lo lleva y se ve
+// URL tal como se enseña: sin passphrase, con la IP pública del servidor (videoHost) en lugar de
+// 127.0.0.1/0.0.0.0 o de un host vacío (srt://:9101) y sin el puerto RTMP por defecto (1935); si en
+// Ajustes se cambia a otro, la URL ya lo lleva y se ve
 const displayUrl = (url) => maskUrl(url)
-    .replace(/127\.0\.0\.1|0\.0\.0\.0/g, window.location.hostname)
+    .replace(/127\.0\.0\.1|0\.0\.0\.0/g, videoHost)
+    .replace(/^([a-z]+:\/\/):(?=\d)/i, `$1${videoHost}:`)
     .replace(/^(rtmps?:\/\/[^/:]+):1935(?=\/|$)/i, '$1');
 
 // Doble clic sobre una ruta: la copia al portapapeles (en HTTP no hay navigator.clipboard, se usa el método antiguo)

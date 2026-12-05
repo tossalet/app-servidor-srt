@@ -87,6 +87,16 @@ if whiptail --title "Encoders remotos" --yesno "$WG_QUESTION" 16 70; then
     case "$WG_ENDPOINT" in *[!A-Za-z0-9.:-]*) WG_ENDPOINT="" ;; esac
 fi
 
+# Dirección que el panel pone en las rutas de entradas y salidas (srt://IP:puerto...). El dominio
+# del panel no se usa para el vídeo: aquí va la IP pública. Vacío = la dirección con la que se entra al panel
+OLD_VIDEO_HOST=$(sed -n 's/^VIDEO_PUBLIC_HOST=//p' /opt/srt-server/.env 2>/dev/null | head -1)
+if [ -z "$OLD_VIDEO_HOST" ]; then
+    OLD_VIDEO_HOST="${WG_ENDPOINT%%:*}"
+    [ -z "$OLD_VIDEO_HOST" ] && OLD_VIDEO_HOST="${DETECTED_IP:-$(curl -s --max-time 5 https://api.ipify.org || true)}"
+fi
+VIDEO_PUBLIC_HOST=$(whiptail --title "Rutas de vídeo" --inputbox "IP pública que aparece en las rutas de las entradas y salidas del panel (srt://IP:puerto...).\n\nDéjalo vacío para usar la dirección con la que se entra al panel." 13 70 "$OLD_VIDEO_HOST" 3>&1 1>&2 2>&3) || VIDEO_PUBLIC_HOST="$OLD_VIDEO_HOST"
+case "$VIDEO_PUBLIC_HOST" in *[!A-Za-z0-9.-]*) VIDEO_PUBLIC_HOST="" ;; esac
+
 # HTTPS opcional: si no se activa, el panel va por HTTP en la red local como siempre
 INSTALL_TLS="no"
 OLD_CERT=$(sed -n 's/^TLS_CERT_FILE=//p' /opt/srt-server/.env 2>/dev/null | head -1)
@@ -130,7 +140,7 @@ if [ "$INSTALL_TLS" = "yes" ]; then TLS_TEXT="Sí (${TLS_DOMAIN:-certificado pro
 WG_TEXT="No"
 if [ "$INSTALL_WG" = "yes" ]; then WG_TEXT="Sí (UDP $WG_PORT, ${WG_ENDPOINT:-sin dirección pública})"; fi
 
-whiptail --title "Resumen de Instalación" --yesno "Se procederá a instalar con la siguiente configuración:\n\n- Panel Web: Puerto $WEB_PORT\n- Señal SRT: Puerto Base $SRT_PORT\n- Monitorización: $MONITORING_TEXT\n- Bot de Telegram: $TELEGRAM\n- WireGuard (encoders): $WG_TEXT\n- HTTPS: $TLS_TEXT\n\n¿Deseas iniciar la instalación ahora?" 18 70
+whiptail --title "Resumen de Instalación" --yesno "Se procederá a instalar con la siguiente configuración:\n\n- Panel Web: Puerto $WEB_PORT\n- Señal SRT: Puerto Base $SRT_PORT\n- Monitorización: $MONITORING_TEXT\n- Bot de Telegram: $TELEGRAM\n- WireGuard (encoders): $WG_TEXT\n- HTTPS: $TLS_TEXT\n- IP en las rutas de vídeo: ${VIDEO_PUBLIC_HOST:-la del panel}\n\n¿Deseas iniciar la instalación ahora?" 19 70
 
 if [ $? -ne 0 ]; then
     clear
@@ -322,7 +332,9 @@ echo "SRT_BASE_PORT=$SRT_PORT" >> .env
 # El panel muestra el enlace "Gráficas" si hay Grafana
 if [ "$INSTALL_MONITORING" = "yes" ]; then echo "GRAFANA_PORT=$GRAFANA_PORT" >> .env; fi
 # Dirección pública que se pone en la configuración de los routers de los encoders
-ENV_REPLACED='PORT|SRT_BASE_PORT|GRAFANA_PORT|GRAFANA_PROTOCOL|TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID|TLS_CERT_FILE|TLS_KEY_FILE|TLS_DOMAIN'
+ENV_REPLACED='PORT|SRT_BASE_PORT|GRAFANA_PORT|GRAFANA_PROTOCOL|TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID|TLS_CERT_FILE|TLS_KEY_FILE|TLS_DOMAIN|VIDEO_PUBLIC_HOST'
+# IP pública en las rutas de entradas y salidas del panel
+[ -n "$VIDEO_PUBLIC_HOST" ] && echo "VIDEO_PUBLIC_HOST=$VIDEO_PUBLIC_HOST" >> .env
 # HTTPS (tlsConfig.js): sin estas variables el panel va por HTTP
 if [ "$INSTALL_TLS" = "yes" ]; then
     echo "TLS_CERT_FILE=$TLS_CERT" >> .env
